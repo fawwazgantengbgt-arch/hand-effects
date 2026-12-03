@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Hand Effects — Android</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#101319;color:#fff;font-family:system-ui,Arial;overflow:hidden}
+  #app{height:100dvh;display:flex;flex-direction:column}
+  header{padding:12px 14px;display:flex;align-items:center;justify-content:space-between;background:#191e27}
+  h1{font-size:18px;margin:0} #status{font-size:12px;color:#b8c3d5}
+  #stage{position:relative;flex:1;min-height:0;background:#05070a;display:grid;place-items:center}
+  video,canvas{position:absolute;width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+  video{opacity:0} canvas{z-index:2}
+  #overlay{position:absolute;z-index:3;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;background:#090d14cc}
+  #overlay.hidden{display:none}
+  button{border:0;border-radius:12px;background:#8b5cf6;color:white;font-weight:700;padding:13px 18px;font-size:15px}
+  #controls{padding:10px 12px;background:#191e27;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .hint{font-size:11px;color:#bdc7d7;text-align:center;padding:0 10px 10px;background:#191e27;line-height:1.5}
+  .pill{font-size:12px;border:1px solid #394252;border-radius:20px;padding:7px 10px;color:#dce4f1}
+  #error{color:#ffb4b4;font-size:13px;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>✨ Hand Effects</h1><span id="status">Kamera belum aktif</span></header>
+  <main id="stage">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="canvas"></canvas>
+    <div id="overlay">
+      <div>
+        <h2>Efek gestur tangan</h2>
+        <p>Izinkan akses kamera, lalu coba gestur tangan di depan kamera.</p>
+        <button id="start">AKTIFKAN KAMERA</button>
+        <div id="error"></div>
+      </div>
+    </div>
+  </main>
+  <div id="controls">
+    <span class="pill">🤏 Love</span><span class="pill">👎 Hujan + petir</span><span class="pill">🤘 Disco + laser</span>
+    <button id="switch" style="background:#334155">Ganti kamera</button>
+  </div>
+  <div class="hint">Love: satukan ujung jempol & telunjuk • Hujan: jempol ke bawah • Disco: telunjuk + kelingking terangkat</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script>
+const video=document.getElementById('video'), canvas=document.getElementById('canvas'), ctx=canvas.getContext('2d');
+const statusEl=document.getElementById('status'), overlay=document.getElementById('overlay'), errorEl=document.getElementById('error');
+let camera=null, facing='user', hands=null, lastGesture='', hearts=[], drops=[], bolts=[], discoUntil=0, rainUntil=0, loveUntil=0, running=false;
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function upFingers(lm){
+  const up=[d(lm[4],lm[17])>d(lm[3],lm[17])];
+  for(const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]]) up.push(d(lm[tip],lm[0])>d(lm[pip],lm[0]));
+  return up;
+}
+function fingerHeart(lm,up){return d(lm[4],lm[8])<0.085 && !up[2]&&!up[3]&&!up[4]}
+function thumbsDown(lm,up){return !up.slice(1).some(Boolean)&&lm[4].y>lm[3].y&&lm[3].y>lm[2].y&&lm[4].y>lm[5].y+0.035}
+function rock(up){return up[1]&&up[4]&&!up[2]&&!up[3]}
+function twoHeart(list){
+ if(list.length<2)return null;
+ const a=list[0],b=list[1];
+ if(d(a[4],b[4])<0.15&&d(a[8],b[8])<0.15)return {x:(a[4].x+b[4].x+a[8].x+b[8].x)/4,y:(a[4].y+b[4].y+a[8].y+b[8].y)/4};
+ return null;
+}
+function heart(x,y,size,color='#ff79b8'){
+ ctx.save();ctx.translate(x,y);ctx.scale(size/32,size/32);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,10);ctx.bezierCurveTo(-28,-8,-18,-28,0,-13);ctx.bezierCurveTo(18,-28,28,-8,0,10);ctx.fill();ctx.restore();
+}
+function spawnHeart(x,y,n=2){for(let i=0;i<n;i++)hearts.push({x:x+(Math.random()-.5)*35,y:y+(Math.random()-.5)*35,vx:(Math.random()-.5)*2,vy:-1-Math.random()*2,life:55,size:12+Math.random()*18})}
+function drawEffects(now){
+ const w=canvas.width,h=canvas.height;
+ if(now<loveUntil){if(Math.random()<.6)spawnHeart(w*.5,h*.45,2)}
+ hearts=hearts.filter(p=>p.life-->0);hearts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;heart(p.x,p.y,p.size*(p.life/55));});
+ if(now<rainUntil){
+   if(Math.random()<.9)for(let i=0;i<7;i++)drops.push({x:Math.random()*w,y:-10,v:8+Math.random()*9});
+   drops=drops.filter(p=>p.y<h+20);drops.forEach(p=>{p.y+=p.v;ctx.strokeStyle='rgba(150,205,255,.8)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-5,p.y+16);ctx.stroke()});
+   if(Math.random()<.025){let x=Math.random()*w;ctx.strokeStyle='#fff5b0';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x,0);for(let i=0;i<6;i++)ctx.lineTo(x+(Math.random()-.5)*70,(i+1)*h/7);ctx.stroke();ctx.fillStyle='rgba(255,255,220,.18)';ctx.fillRect(0,0,w,h)}
+ }else drops=[];
+ if(now<discoUntil){
+   ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(0,0,w,h);
+   for(let i=0;i<7;i++){let x=i*w/7;let a=Math.sin(now/350+i)*.7;ctx.strokeStyle=`hsl(${(now/15+i*50)%360} 100% 65%)`;ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(w/2+Math.tan(a)*h,h);ctx.stroke()}
+   for(let i=0;i<16;i++){ctx.fillStyle=`hsl(${(now/8+i*25)%360} 100% 70%)`;ctx.beginPath();ctx.arc(Math.random()*w,Math.random()*h,2+Math.random()*4,0,Math.PI*2);ctx.fill()}
+ }
+}
+function onResults(results){
+ const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return;
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ ctx.clearRect(0,0,w,h);
+ // Gambar video dalam mode cermin
+ ctx.save();ctx.translate(w,0);ctx.scale(-1,1);ctx.drawImage(results.image,0,0,w,h);ctx.restore();
+ const list=(results.multiHandLandmarks||[]);
+ const center=twoHeart(list);let gesture='Tidak ada gestur';
+ list.forEach((lm,i)=>{
+   const mirrored=lm.map(p=>({x:1-p.x,y:p.y,z:p.z}));
+   drawConnectors(ctx,mirrored,HAND_CONNECTIONS,{color:'#55f2bd',lineWidth:3});
+   drawLandmarks(ctx,mirrored,{color:'#f5f7ff',lineWidth:1,radius:3});
+   const up=upFingers(lm);
+   if(center){gesture='LOVE 2 TANGAN';loveUntil=performance.now()+700}
+   else if(fingerHeart(lm,up)){gesture='LOVE';loveUntil=performance.now()+700;spawnHeart((1-(lm[4].x+lm[8].x)/2)*w,((lm[4].y+lm[8].y)/2)*h,2)}
+   else if(thumbsDown(lm,up)){gesture='HUJAN + PETIR';rainUntil=performance.now()+800}
+   else if(rock(up)){gesture='DISCO + LASER';discoUntil=performance.now()+800}
+ });
+ if(center){spawnHeart((1-center.x)*w,center.y*h,5)}
+ drawEffects(performance.now());
+ statusEl.textContent=gesture;
+}
+async function start(){
+ errorEl.textContent='';
+ if(!window.isSecureContext){errorEl.textContent='Kamera browser perlu halaman HTTPS. Buka file ini melalui hosting HTTPS (misalnya GitHub Pages).';return}
+ try{
+  if(!hands){hands=new Hands({locateFile:(f)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:.55,minTrackingConfidence:.55});hands.onResults(onResults)}
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:960},height:{ideal:720}},audio:false});
+  video.srcObject=stream;await video.play();
+  if(camera)camera.stop();
+  camera=new Camera(video,{onFrame:async()=>{if(hands)await hands.send({image:video})},width:960,height:720});
+  camera.start();running=true;overlay.classList.add('hidden');statusEl.textContent='Kamera aktif';
+ }catch(e){errorEl.textContent='Tidak bisa membuka kamera: '+e.message+'. Pastikan izin kamera diberikan dan gunakan Chrome.'}
+}
+document.getElementById('start').addEventListener('click',start);
+document.getElementById('switch').addEventListener('click',async()=>{facing=facing==='user'?'environment':'user';if(running){video.srcObject?.getTracks().forEach(t=>t.stop());await start()}});
+</script>
+</body></html>
